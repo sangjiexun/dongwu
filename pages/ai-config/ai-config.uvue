@@ -1,0 +1,560 @@
+<template>
+	<view class="container">
+		<view class="header">
+			<text class="header-title">大模型配置</text>
+		</view>
+
+		<view class="card config-card">
+			<view class="card-title">API 配置</view>
+			
+			<view class="form-item">
+				<text class="form-label">API 端点：</text>
+				<input 
+					class="form-input" 
+					v-model="config.apiEndpoint" 
+					placeholder="请输入大模型 API 端点 URL"
+					type="text"
+				/>
+			</view>
+
+			<view class="form-item">
+				<text class="form-label">API 密钥：</text>
+				<input 
+					class="form-input" 
+					v-model="config.apiKey" 
+					placeholder="请输入 API 密钥"
+					type="password"
+					:password="showPassword"
+				/>
+				<view class="password-toggle" @tap="togglePassword">
+					<text class="toggle-text">{{ showPassword ? '显示' : '隐藏' }}</text>
+				</view>
+			</view>
+
+			<view class="form-item">
+				<text class="form-label">模型名称：</text>
+				<picker 
+					mode="selector" 
+					:range="modelOptions" 
+					:range-key="'label'"
+					:value="selectedModelIndex"
+					@change="onModelChange"
+				>
+					<view class="picker-view">
+						<text class="picker-text">{{modelOptions[selectedModelIndex]?.label || '请选择模型'}}</text>
+						<text class="picker-arrow">▼</text>
+					</view>
+				</picker>
+			</view>
+
+			<view class="form-item">
+				<text class="form-label">使用历史数据期数：</text>
+				<input 
+					class="form-input" 
+					v-model="config.historyPeriods" 
+					placeholder="用于预测的历史数据期数（建议50-200）"
+					type="number"
+				/>
+			</view>
+
+			<view class="button-group">
+				<view class="btn btn-primary" @tap="saveConfig">
+					<text class="btn-text">保存配置</text>
+				</view>
+				<view class="btn btn-secondary" @tap="testConnection">
+					<text class="btn-text">测试连接</text>
+				</view>
+				<view class="btn btn-danger" @tap="clearConfig">
+					<text class="btn-text">清除配置</text>
+				</view>
+			</view>
+		</view>
+
+		<view class="card info-card" v-if="testResult">
+			<view class="card-title">测试结果</view>
+			<text class="test-result" :class="testResult && testResult.success ? 'success' : 'error'">
+				{{ testResult && testResult.message ? testResult.message : '' }}
+			</text>
+		</view>
+
+		<view class="card help-card">
+			<view class="card-title">使用说明</view>
+			<view class="help-content">
+				<text class="help-text">1. API 端点：大模型服务的完整 URL 地址</text>
+				<text class="help-text">2. API 密钥：用于身份验证的密钥</text>
+				<text class="help-text">3. 模型名称：要使用的大模型名称</text>
+				<text class="help-text">4. 历史数据期数：用于 AI 预测的历史数据数量</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { ref, onMounted } from 'vue'
+	
+	const config = ref({
+		apiEndpoint: 'https://yunwu.ai/v1/chat/completions',
+		apiKey: 'sk-5pAn9g8isBRKPV8wVojR4Lf6qPVq8zd58LSEiLrbwSh7VLDU',
+		modelName: 'glm-4',
+		historyPeriods: 50
+	})
+	
+	const showPassword = ref(true)
+	const testResult = ref<{ success: boolean, message: string } | null>(null)
+	
+	// 模型选项列表（参考图片中的模型）
+	const modelOptions = [
+		{ label: 'glm-4', value: 'glm-4' },
+		{ label: 'deepseek-r1', value: 'deepseek-r1' },
+		{ label: 'deepseek-ocr', value: 'deepseek-ocr' },
+		{ label: 'gemini-pro-latest', value: 'gemini-pro-latest' },
+		{ label: 'hunyuan-t1', value: 'hunyuan-t1' },
+		{ label: 'fal-ai/flux-pro/kontext/text-to-image', value: 'fal-ai/flux-pro/kontext/text-to-image' },
+		{ label: 'deepseek-chat', value: 'deepseek-chat' },
+		{ label: 'grok-4.1', value: 'grok-4.1' },
+		{ label: 'grok-4.1-thinking', value: 'grok-4.1-thinking' },
+		{ label: 'gemini-3-pro-image-preview', value: 'gemini-3-pro-image-preview' },
+		{ label: 'gemini-3-pro-preview', value: 'gemini-3-pro-preview' },
+		{ label: 'gemini-2.5-pro', value: 'gemini-2.5-pro' },
+		{ label: 'gemini-2.0-flash', value: 'gemini-2.0-flash' }
+	]
+	
+	const selectedModelIndex = ref(0)
+	
+	// 模型选择变化
+	const onModelChange = (e: any) => {
+		const index = e.detail.value
+		selectedModelIndex.value = index
+		config.value.modelName = modelOptions[index].value
+	}
+	
+	// 加载配置
+	const loadConfig = () => {
+		try {
+			let saved: any = null
+			try {
+				saved = uni.getStorageSync('ai_config')
+			} catch (storageErr: any) {
+				// 忽略微信小程序开发工具的内部错误
+				if (storageErr?.errMsg && storageErr.errMsg.includes('webapi_getwxaasyncsecinfo')) {
+					console.warn('存储API调用警告（可忽略）:', storageErr.errMsg)
+					return
+				}
+				throw storageErr
+			}
+			
+			if (saved) {
+				config.value = {
+					apiEndpoint: saved.apiEndpoint || 'https://yunwu.ai/v1/chat/completions',
+					apiKey: saved.apiKey || 'sk-5pAn9g8isBRKPV8wVojR4Lf6qPVq8zd58LSEiLrbwSh7VLDU',
+					modelName: saved.modelName || 'glm-4',
+					historyPeriods: saved.historyPeriods || 50
+				}
+			} else {
+				// 如果没有保存的配置,使用默认值
+				config.value = {
+					apiEndpoint: 'https://yunwu.ai/v1/chat/completions',
+					apiKey: 'sk-5pAn9g8isBRKPV8wVojR4Lf6qPVq8zd58LSEiLrbwSh7VLDU',
+					modelName: 'glm-4',
+					historyPeriods: 50
+				}
+			}
+			
+			// 设置选中的模型索引
+			const modelIndex = modelOptions.findIndex(m => m.value === config.value.modelName)
+			selectedModelIndex.value = modelIndex >= 0 ? modelIndex : 0
+		} catch (e) {
+			console.error('加载配置失败:', e)
+		}
+	}
+	
+	// 保存配置
+	const saveConfig = () => {
+		try {
+			// 验证必填项
+			if (!config.value.apiEndpoint) {
+				uni.showToast({
+					title: '请输入 API 端点',
+					icon: 'none',
+					duration: 2000
+				})
+				return
+			}
+			
+			if (!config.value.apiKey) {
+				uni.showToast({
+					title: '请输入 API 密钥',
+					icon: 'none',
+					duration: 2000
+				})
+				return
+			}
+			
+			if (!config.value.modelName) {
+				uni.showToast({
+					title: '请输入模型名称',
+					icon: 'none',
+					duration: 2000
+				})
+				return
+			}
+			
+			// 验证数值范围
+			if (config.value.historyPeriods < 10 || config.value.historyPeriods > 500) {
+				uni.showToast({
+					title: '历史数据期数应在 10-500 之间',
+					icon: 'none',
+					duration: 2000
+				})
+				return
+			}
+			
+			// 保存到本地存储
+			try {
+				uni.setStorageSync('ai_config', config.value)
+			} catch (setErr: any) {
+				// 忽略微信小程序开发工具的内部错误
+				if (setErr?.errMsg && setErr.errMsg.includes('webapi_getwxaasyncsecinfo')) {
+					console.warn('存储API调用警告（可忽略）:', setErr.errMsg)
+					// 即使有警告，也显示保存成功，因为数据可能已经保存
+					uni.showToast({
+						title: '配置保存成功',
+						icon: 'success',
+						duration: 2000
+					})
+					return
+				}
+				throw setErr
+			}
+			
+			uni.showToast({
+				title: '配置保存成功',
+				icon: 'success',
+				duration: 2000
+			})
+			
+			testResult.value = null
+		} catch (e) {
+			console.error('保存配置失败:', e)
+			uni.showToast({
+				title: '保存配置失败',
+				icon: 'none',
+				duration: 2000
+			})
+		}
+	}
+	
+	// 测试连接
+	const testConnection = async () => {
+		if (!config.value.apiEndpoint || !config.value.apiKey || !config.value.modelName) {
+			uni.showToast({
+				title: '请先填写完整配置',
+				icon: 'none',
+				duration: 2000
+			})
+			return
+		}
+		
+		testResult.value = {
+			success: false,
+			message: '正在测试连接...'
+		}
+		
+		try {
+			// 准备测试数据
+			const testHistory = [
+				{ issue: '20240101', numbers: ['1', '2', '3', '4', '5', '6'] },
+				{ issue: '20240102', numbers: ['2', '3', '4', '5', '6', '1'] },
+				{ issue: '20240103', numbers: ['3', '4', '5', '6', '1', '2'] }
+			]
+			
+			const res = await new Promise((resolve, reject) => {
+				uni.request({
+					url: config.value.apiEndpoint,
+					method: 'POST',
+					header: {
+						'Content-Type': 'application/json',
+						'Authorization': `Bearer ${config.value.apiKey}`
+					},
+					data: {
+						model: config.value.modelName,
+						messages: [
+							{
+								role: 'system',
+								content: '你是一个彩票号码预测助手。根据历史开奖数据，预测下一期的号码。'
+							},
+							{
+								role: 'user',
+								content: `请根据以下历史数据预测下一期的号码（1-6之间的6个不重复数字）：\n${JSON.stringify(testHistory, null, 2)}`
+							}
+						],
+						temperature: 0.7,
+						max_tokens: 200
+					},
+					timeout: 10000,
+					success: (res) => {
+						resolve(res)
+					},
+					fail: (err) => {
+						reject(err)
+					}
+				})
+			}) as any
+			
+			if (res && res.statusCode === 200) {
+				testResult.value = {
+					success: true,
+					message: '连接测试成功！'
+				}
+			} else {
+				testResult.value = {
+					success: false,
+					message: `连接失败：状态码 ${res?.statusCode || '未知'}`
+				}
+			}
+		} catch (err: any) {
+			console.error('测试连接失败:', err)
+			testResult.value = {
+				success: false,
+				message: `连接失败：${err?.errMsg || err?.message || '未知错误'}`
+			}
+		}
+	}
+	
+	// 清除配置
+	const clearConfig = () => {
+		uni.showModal({
+			title: '确认清除',
+			content: '确定要清除所有配置吗？',
+			success: (res) => {
+				if (res.confirm) {
+					try {
+						try {
+							uni.removeStorageSync('ai_config')
+						} catch (removeErr: any) {
+							// 忽略微信小程序开发工具的内部错误
+							if (removeErr?.errMsg && removeErr.errMsg.includes('webapi_getwxaasyncsecinfo')) {
+								console.warn('存储API调用警告（可忽略）:', removeErr.errMsg)
+							} else {
+								throw removeErr
+							}
+						}
+						
+				config.value = {
+					apiEndpoint: '',
+					apiKey: '',
+					modelName: '',
+					historyPeriods: 50
+				}
+						testResult.value = null
+						uni.showToast({
+							title: '配置已清除',
+							icon: 'success',
+							duration: 2000
+						})
+					} catch (e) {
+						console.error('清除配置失败:', e)
+					}
+				}
+			}
+		})
+	}
+	
+	// 切换密码显示
+	const togglePassword = () => {
+		showPassword.value = !showPassword.value
+	}
+	
+	onMounted(() => {
+		loadConfig()
+	})
+</script>
+
+<style scoped>
+	.container {
+		min-height: 100vh;
+		background-color: #f5f5f5;
+		padding: 20rpx;
+	}
+
+	.header {
+		background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+		padding: 30rpx;
+		margin-bottom: 20rpx;
+		border-radius: 20rpx;
+		box-shadow: 0 4rpx 12rpx rgba(0, 0, 0, 0.1);
+	}
+
+	.header-title {
+		font-size: 36rpx;
+		font-weight: bold;
+		color: #fff;
+	}
+
+	.card {
+		background: #fff;
+		border-radius: 20rpx;
+		padding: 30rpx;
+		margin-bottom: 20rpx;
+		box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.1);
+	}
+
+	.card-title {
+		font-size: 32rpx;
+		font-weight: bold;
+		color: #333;
+		margin-bottom: 30rpx;
+		padding-bottom: 20rpx;
+		border-bottom: 2rpx solid #f0f0f0;
+	}
+
+	.form-item {
+		margin-bottom: 30rpx;
+		position: relative;
+	}
+
+	.form-label {
+		display: block;
+		font-size: 28rpx;
+		color: #666;
+		margin-bottom: 15rpx;
+		font-weight: 500;
+	}
+
+	.form-input {
+		width: 100%;
+		height: 80rpx;
+		padding: 0 20rpx;
+		border: 2rpx solid #e0e0e0;
+		border-radius: 10rpx;
+		font-size: 28rpx;
+		background-color: #fafafa;
+		box-sizing: border-box;
+	}
+
+	.form-input:focus {
+		border-color: #667eea;
+		background-color: #fff;
+	}
+
+	.password-toggle {
+		position: absolute;
+		right: 20rpx;
+		top: 55rpx;
+		padding: 10rpx 20rpx;
+		background-color: #f0f0f0;
+		border-radius: 8rpx;
+	}
+
+	.toggle-text {
+		font-size: 24rpx;
+		color: #667eea;
+	}
+
+	.button-group {
+		display: flex;
+		flex-direction: column;
+		gap: 20rpx;
+		margin-top: 40rpx;
+	}
+
+	.btn {
+		height: 88rpx;
+		border-radius: 12rpx;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 30rpx;
+		font-weight: 500;
+		transition: all 0.3s;
+	}
+
+	.btn-primary {
+		background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+		color: #fff;
+	}
+
+	.btn-primary:active {
+		opacity: 0.8;
+		transform: scale(0.98);
+	}
+
+	.btn-secondary {
+		background: #4CAF50;
+		color: #fff;
+	}
+
+	.btn-secondary:active {
+		opacity: 0.8;
+		transform: scale(0.98);
+	}
+
+	.btn-danger {
+		background: #f44336;
+		color: #fff;
+	}
+
+	.btn-danger:active {
+		opacity: 0.8;
+		transform: scale(0.98);
+	}
+
+	.btn-text {
+		color: inherit;
+	}
+
+	.test-result {
+		font-size: 28rpx;
+		padding: 20rpx;
+		border-radius: 10rpx;
+		margin-top: 20rpx;
+	}
+
+	.test-result.success {
+		background-color: #e8f5e9;
+		color: #2e7d32;
+	}
+
+	.test-result.error {
+		background-color: #ffebee;
+		color: #c62828;
+	}
+
+	.help-content {
+		display: flex;
+		flex-direction: column;
+		gap: 15rpx;
+	}
+
+	.help-text {
+		font-size: 26rpx;
+		color: #666;
+		line-height: 1.6;
+	}
+	
+	.picker-view {
+		width: 100%;
+		height: 80rpx;
+		padding: 0 20rpx;
+		border: 2rpx solid #e0e0e0;
+		border-radius: 10rpx;
+		background-color: #fafafa;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		box-sizing: border-box;
+	}
+	
+	.picker-text {
+		font-size: 28rpx;
+		color: #333;
+		flex: 1;
+	}
+	
+	.picker-arrow {
+		font-size: 24rpx;
+		color: #999;
+		margin-left: 10rpx;
+	}
+</style>

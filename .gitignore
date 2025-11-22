@@ -1,0 +1,47 @@
+# 依赖
+node_modules/
+package-lock.json
+yarn.lock
+
+# 构建输出
+unpackage/
+dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志
+*.log
+npm-debug.log*
+
+# 环境变量
+.env
+.env.local
+
+# 临时文件
+*.tmp
+*.temp
+
+# HBuilderX
+.hbuilderx/
+
+# 其他
+*.bak
+*.cache
+
+# 包含敏感信息的脚本（包含 GitHub Token）
+create-repo.ps1
+create-github-repo.ps1
+push-now.bat
+push-to-github.bat
+push-to-github.sh
+

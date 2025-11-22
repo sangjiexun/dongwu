@@ -1,0 +1,29 @@
+{
+	"pages": [ 
+		{
+			"path": "pages/index/index",
+			"style": {
+				"navigationBarTitleText": "彩票开奖与预测"
+			}
+		},
+		{
+			"path": "pages/prediction-history/prediction-history",
+			"style": {
+				"navigationBarTitleText": "历史预测记录"
+			}
+		},
+		{
+			"path": "pages/ai-config/ai-config",
+			"style": {
+				"navigationBarTitleText": "大模型配置"
+			}
+		}
+	],
+	"globalStyle": {
+		"navigationBarTextStyle": "black",
+		"navigationBarTitleText": "彩票开奖与预测",
+		"navigationBarBackgroundColor": "#F8F8F8",
+		"backgroundColor": "#F8F8F8"
+	},
+	"uniIdRouter": {}
+}

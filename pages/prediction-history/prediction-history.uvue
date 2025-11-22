@@ -1,0 +1,1426 @@
+<template>
+	<view class="container">
+		<!-- 头部 -->
+		<view class="header">
+			<text class="header-title">历史预测记录</text>
+			<view class="header-actions">
+				<text class="action-btn" @click="downloadFile">下载文件</text>
+				<text class="action-btn" @click="refreshData">刷新</text>
+				<text class="action-btn" @click="clearAll">清空</text>
+			</view>
+		</view>
+
+		<!-- 统计信息 -->
+		<view class="card stats-card" v-if="predictionRecords.length > 0">
+			<view class="stats-row">
+				<text class="stats-label">总记录数：</text>
+				<text class="stats-value">{{predictionRecords.length}}</text>
+			</view>
+			<view class="stats-row" v-if="openedRecordsCount > 0">
+				<text class="stats-label">已开奖记录：</text>
+				<text class="stats-value">{{openedRecordsCount}}</text>
+			</view>
+			<view class="stats-row" v-if="probabilityAnalysis.avgPeriodsForTwoHits > 0">
+				<text class="stats-label">平均几场出现中2个及以上：</text>
+				<text class="stats-value highlight">{{Math.round(probabilityAnalysis.avgPeriodsForTwoHits)}}期</text>
+			</view>
+			<view class="stats-row" v-if="probabilityAnalysis.totalTwoHitsCount > 0">
+				<text class="stats-label">中2个及以上的次数：</text>
+				<text class="stats-value">{{probabilityAnalysis.totalTwoHitsCount}}次</text>
+			</view>
+			<view class="stats-row" v-if="probabilityAnalysis.maxConsecutiveHits > 0">
+				<text class="stats-label">最大连续命中数：</text>
+				<text class="stats-value">{{probabilityAnalysis.maxConsecutiveHits}}个</text>
+			</view>
+			<!-- 大模型概率预测 -->
+			<view class="stats-row" v-if="aiProbabilityPrediction">
+				<text class="stats-label">AI预测命中2+概率：</text>
+				<text class="stats-value highlight">{{aiProbabilityPrediction}}</text>
+			</view>
+			<view class="stats-row" v-if="loadingAiPrediction">
+				<text class="stats-label">AI分析中...</text>
+			</view>
+			<view class="stats-row" v-if="!loadingAiPrediction && predictionRecords.length > 0 && !aiProbabilityPrediction">
+				<view class="btn-analyze" @click="analyzeWithAI">
+					<text class="btn-text">🤖 使用AI分析概率</text>
+				</view>
+			</view>
+		</view>
+		
+		<!-- 空状态提示 -->
+		<view class="empty-state" v-if="!loading && predictionRecords.length === 0">
+			<text class="empty-text">暂无预测记录</text>
+			<text class="empty-hint">预测记录将在主页面自动保存</text>
+		</view>
+
+		<!-- 预测记录列表 -->
+		<scroll-view class="records-scroll" scroll-y v-if="predictionRecords.length > 0">
+			<view 
+				v-for="(record, index) in predictionRecords" 
+				:key="index"
+				class="record-card"
+			>
+				<view class="record-header">
+					<text class="record-date">{{record.date}}</text>
+					<text class="record-time">{{record.time}}</text>
+				</view>
+				
+				<view class="record-content">
+					<!-- AI预测 -->
+					<view class="prediction-item" v-if="record.aiPrediction && record.aiPrediction.length > 0">
+						<text class="prediction-label">AI预测（{{record.aiPrediction.length}}个）：</text>
+						<view class="prediction-numbers">
+							<view 
+								v-for="(num, idx) in record.aiPrediction" 
+								:key="'ai-' + idx"
+								class="prediction-number ai-number"
+							>
+								{{num}}
+							</view>
+						</view>
+					</view>
+
+					<!-- 综合预测 -->
+					<view class="prediction-item" v-if="record.combinedPrediction && record.combinedPrediction.length > 0">
+						<text class="prediction-label">综合预测（{{record.combinedPrediction.length}}个）：</text>
+						<view class="prediction-numbers">
+							<view 
+								v-for="(num, idx) in record.combinedPrediction" 
+								:key="'comb-' + idx"
+								class="prediction-number combined-number"
+							>
+								{{num}}
+							</view>
+						</view>
+					</view>
+
+					<!-- 实际开奖（如果有） -->
+					<view class="prediction-item" v-if="record.actualResult && record.actualResult.length > 0">
+						<text class="prediction-label">实际开奖：</text>
+						<view class="prediction-numbers">
+							<view 
+								v-for="(num, idx) in record.actualResult" 
+								:key="'actual-' + idx"
+								class="prediction-number actual-number"
+								:class="{'hit-number': isHitNumber(record, idx, num)}"
+							>
+								{{num}}
+							</view>
+							<!-- 预测命中个数 -->
+							<view class="hit-count-box">
+								<text class="hit-count-label">命中：</text>
+								<text class="hit-count-value">{{calculateHitCount(record)}}</text>
+							</view>
+						</view>
+					</view>
+					<!-- 未开奖提示 -->
+					<view class="prediction-item" v-if="!record.actualResult || record.actualResult.length === 0">
+						<text class="prediction-label status-waiting">⏳ 等待开奖</text>
+					</view>
+
+					<!-- 期号信息 -->
+					<view class="record-info" v-if="record.issue">
+						<text class="info-text">期号：{{record.issue}}</text>
+					</view>
+				</view>
+
+				<view class="record-footer">
+					<text class="delete-btn" @click="deleteRecord(index)">删除</text>
+				</view>
+			</view>
+		</scroll-view>
+
+
+		<!-- 加载状态 -->
+		<view class="loading" v-if="loading">
+			<text>加载中...</text>
+		</view>
+	</view>
+</template>
+
+<script>
+	export default {
+		data() {
+			return {
+				predictionRecords: [] as any[],
+				loading: false,
+				filePath: '', // 文件路径
+				refreshTimer: null as any, // 刷新定时器
+				probabilityAnalysis: {
+					avgPeriodsForTwoHits: 0, // 平均多少期出现连续中2个及以上
+					totalTwoHitsCount: 0, // 中2个及以上的总次数
+					maxConsecutiveHits: 0, // 最大连续命中数
+					hitDistribution: {} as Record<number, number> // 命中数分布统计
+				}, // 概率分析数据
+				openedRecordsCount: 0, // 已开奖记录数
+				aiProbabilityPrediction: '', // AI预测的概率结果
+				loadingAiPrediction: false, // AI分析加载状态
+				aiConfig: {
+					apiEndpoint: 'https://yunwu.ai/v1/chat/completions',
+					apiKey: 'sk-5pAn9g8isBRKPV8wVojR4Lf6qPVq8zd58LSEiLrbwSh7VLDU',
+					modelName: 'glm-4'
+				}, // AI配置
+				// 分片存储配置常量
+				CHUNK_SIZE: 20, // 每个分片最多20条记录
+				STORAGE_PREFIX: 'prediction_history_chunk_', // 分片存储前缀
+				STORAGE_INDEX_KEY: 'prediction_history_index' // 存储索引的key
+			}
+		},
+		onLoad() {
+			this.initFilePath()
+			this.loadAiConfig()
+			this.loadRecords()
+			// 启动自动刷新（每10秒）
+			this.startAutoRefresh()
+		},
+		onUnload() {
+			// 页面卸载时清除定时器
+			this.stopAutoRefresh()
+		},
+		onHide() {
+			// 页面隐藏时清除定时器
+			this.stopAutoRefresh()
+		},
+		onShow() {
+			// 页面显示时重新加载数据并启动定时器
+			this.loadRecords()
+			this.startAutoRefresh()
+		},
+		methods: {
+			// 分片存储：将数据分成多个小块异步保存
+			async saveChunkedData(records: any[]) {
+				try {
+					// 去重和排序
+					const uniqueRecords = [] as any[]
+					const seenIssues = new Set<string>()
+					for (let i = records.length - 1; i >= 0; i--) {
+						const r = records[i]
+						if (r && r.issue && !seenIssues.has(r.issue)) {
+							seenIssues.add(r.issue)
+							uniqueRecords.unshift(r)
+						}
+					}
+					
+					// 限制总记录数（最多200条，分成多个分片）
+					const MAX_TOTAL_RECORDS = 200
+					if (uniqueRecords.length > MAX_TOTAL_RECORDS) {
+						uniqueRecords.splice(0, uniqueRecords.length - MAX_TOTAL_RECORDS)
+					}
+					
+					// 将数据分片
+					const chunks = [] as any[][]
+					for (let i = 0; i < uniqueRecords.length; i += this.CHUNK_SIZE) {
+						chunks.push(uniqueRecords.slice(i, i + this.CHUNK_SIZE))
+					}
+					
+					// 异步保存所有分片
+					const savePromises = chunks.map(async (chunk, index) => {
+						const chunkKey = `${this.STORAGE_PREFIX}${index}`
+						try {
+							await new Promise<void>((resolve, reject) => {
+								uni.setStorage({
+									key: chunkKey,
+									data: chunk,
+									success: () => {
+										resolve()
+									},
+									fail: (err: any) => {
+										// 忽略已知错误
+										if (err?.errMsg && (err.errMsg.includes('webapi_getwxaasyncsecinfo') || err.errMsg.includes('数据传输长度过长'))) {
+											console.warn(`分片${index}保存警告（可忽略）:`, err.errMsg)
+											resolve() // 即使有警告也继续
+										} else {
+											reject(err)
+										}
+									}
+								})
+							})
+						} catch (e) {
+							console.error(`保存分片${index}失败:`, e)
+						}
+					})
+					
+					// 等待所有分片保存完成
+					await Promise.all(savePromises)
+					
+					// 保存索引信息
+					try {
+						await new Promise<void>((resolve) => {
+							uni.setStorage({
+								key: this.STORAGE_INDEX_KEY,
+								data: {
+									chunkCount: chunks.length,
+									totalRecords: uniqueRecords.length,
+									lastUpdate: Date.now()
+								},
+								success: () => resolve(),
+								fail: () => resolve() // 索引保存失败不影响主流程
+							})
+						})
+					} catch (e) {
+						console.warn('保存索引失败:', e)
+					}
+					
+					return true
+				} catch (e) {
+					console.error('分片保存失败:', e)
+					return false
+				}
+			},
+			
+			// 分片加载：异步加载所有分片并合并
+			async loadChunkedData(): Promise<any[]> {
+				try {
+					// 先加载索引
+					let index: any = null
+					try {
+						index = await new Promise<any>((resolve) => {
+							uni.getStorage({
+								key: this.STORAGE_INDEX_KEY,
+								success: (res) => {
+									resolve(res.data)
+								},
+								fail: () => {
+									resolve(null)
+								}
+							})
+						})
+					} catch (e) {
+						console.warn('加载索引失败:', e)
+					}
+					
+					// 如果没有索引，尝试从旧格式加载（兼容性）
+					if (!index) {
+						try {
+							const oldData = uni.getStorageSync('prediction_history')
+							if (Array.isArray(oldData) && oldData.length > 0) {
+								return oldData
+							}
+						} catch (e) {
+							// 忽略错误
+						}
+					}
+					
+					const chunkCount = index?.chunkCount || 0
+					if (chunkCount === 0) {
+						return []
+					}
+					
+					// 异步加载所有分片
+					const loadPromises = [] as Promise<any[]>[]
+					for (let i = 0; i < chunkCount; i++) {
+						const chunkKey = `${this.STORAGE_PREFIX}${i}`
+						const promise = new Promise<any[]>((resolve) => {
+							uni.getStorage({
+								key: chunkKey,
+								success: (res) => {
+									resolve(Array.isArray(res.data) ? res.data : [])
+								},
+								fail: (err: any) => {
+									if (err?.errMsg && err.errMsg.includes('webapi_getwxaasyncsecinfo')) {
+										resolve([])
+									} else {
+										console.warn(`加载分片${i}失败:`, err)
+										resolve([])
+									}
+								}
+							})
+						})
+						loadPromises.push(promise)
+					}
+					
+					// 等待所有分片加载完成并合并
+					const chunks = await Promise.all(loadPromises)
+					const allRecords = [] as any[]
+					chunks.forEach(chunk => {
+						if (Array.isArray(chunk)) {
+							allRecords.push(...chunk)
+						}
+					})
+					
+					// 去重（按期号）
+					const uniqueRecords = [] as any[]
+					const seenIssues = new Set<string>()
+					for (let i = allRecords.length - 1; i >= 0; i--) {
+						const r = allRecords[i]
+						if (r && r.issue && !seenIssues.has(r.issue)) {
+							seenIssues.add(r.issue)
+							uniqueRecords.unshift(r)
+						}
+					}
+					
+					return uniqueRecords
+				} catch (e) {
+					console.error('分片加载失败:', e)
+					return []
+				}
+			},
+			
+			// 初始化文件路径
+			initFilePath() {
+				// 使用uni.env.USER_DATA_PATH获取用户数据目录
+				// 如果不可用，使用相对路径
+				try {
+					// #ifdef APP-PLUS
+					const docPath = plus.io.convertLocalFileSystemURL('_doc/')
+					this.filePath = `${docPath}prediction_history.txt`
+					// #endif
+					// #ifndef APP-PLUS
+					// H5和小程序使用相对路径
+					this.filePath = 'prediction_history.txt'
+					// #endif
+				} catch (e) {
+					this.filePath = 'prediction_history.txt'
+				}
+			},
+
+			// 计算预测命中个数（按位置比较：上下两个号码一致为命中一次）
+			calculateHitCount(record: any): string {
+				if (!record || !record.actualResult || !Array.isArray(record.actualResult) || record.actualResult.length === 0) {
+					return '0个'
+				}
+				
+				if (!record.combinedPrediction || !Array.isArray(record.combinedPrediction) || record.combinedPrediction.length === 0) {
+					return '0个'
+				}
+				
+				// 按位置比较：相同位置的号码相同才算命中
+				let hitCount = 0
+				const minLength = Math.min(record.combinedPrediction.length, record.actualResult.length)
+				
+				for (let i = 0; i < minLength; i++) {
+					const predictedNum = String(record.combinedPrediction[i]).trim()
+					const actualNum = String(record.actualResult[i]).trim()
+					if (predictedNum === actualNum) {
+						hitCount++
+					}
+				}
+				
+				return `${hitCount}个`
+			},
+			
+			// 判断某个号码是否命中
+			isHitNumber(record: any, index: number, num: string): boolean {
+				if (!record.combinedPrediction || !Array.isArray(record.combinedPrediction)) {
+					return false
+				}
+				if (index >= record.combinedPrediction.length) {
+					return false
+				}
+				const predictedNum = String(record.combinedPrediction[index]).trim()
+				const actualNum = String(num).trim()
+				return predictedNum === actualNum
+			},
+			
+			// 加载AI配置
+			loadAiConfig() {
+				try {
+					const saved = uni.getStorageSync('ai_config')
+					if (saved) {
+						this.aiConfig = {
+							apiEndpoint: saved.apiEndpoint || 'https://yunwu.ai/v1/chat/completions',
+							apiKey: saved.apiKey || 'sk-5pAn9g8isBRKPV8wVojR4Lf6qPVq8zd58LSEiLrbwSh7VLDU',
+							modelName: saved.modelName || 'glm-4'
+						}
+					}
+				} catch (e) {
+					console.error('加载AI配置失败:', e)
+				}
+			},
+			
+			// 使用AI分析概率
+			async analyzeWithAI() {
+				if (this.predictionRecords.length === 0) {
+					uni.showToast({
+						title: '没有数据可分析',
+						icon: 'none'
+					})
+					return
+				}
+				
+				this.loadingAiPrediction = true
+				this.aiProbabilityPrediction = ''
+				
+				try {
+					// 准备历史数据（只包含已开奖的记录）
+					const openedRecords = this.predictionRecords.filter((r: any) => 
+						r && r.actualResult && Array.isArray(r.actualResult) && r.actualResult.length > 0
+					)
+					
+					if (openedRecords.length < 2) {
+						uni.showToast({
+							title: '已开奖数据不足，至少需要2条',
+							icon: 'none'
+						})
+						this.loadingAiPrediction = false
+						return
+					}
+					
+					// 计算每期的命中数
+					const hitAnalysis = openedRecords.map((record: any) => {
+						let hitCount = 0
+						if (record.combinedPrediction && Array.isArray(record.combinedPrediction) && 
+							record.actualResult && Array.isArray(record.actualResult)) {
+							const minLength = Math.min(record.combinedPrediction.length, record.actualResult.length)
+							for (let i = 0; i < minLength; i++) {
+								const predictedNum = String(record.combinedPrediction[i]).trim()
+								const actualNum = String(record.actualResult[i]).trim()
+								if (predictedNum === actualNum) {
+									hitCount++
+								}
+							}
+						}
+						return {
+							issue: record.issue || '',
+							date: record.date || '',
+							prediction: record.combinedPrediction || [],
+							actual: record.actualResult || [],
+							hitCount: hitCount,
+							hasTwoOrMore: hitCount >= 2
+						}
+					})
+					
+					// 统计信息
+					const stats = {
+						totalRecords: openedRecords.length,
+						twoOrMoreCount: hitAnalysis.filter(h => h.hasTwoOrMore).length,
+						avgPeriods: this.probabilityAnalysis.avgPeriodsForTwoHits,
+						hitDistribution: this.probabilityAnalysis.hitDistribution
+					}
+					
+					// 构建提示词
+					const prompt = `你是一个专业的彩票数据分析专家。请根据以下历史预测和实际开奖数据的对比分析，预测未来出现命中2个及以上号码的概率。
+
+历史预测对比数据（共${openedRecords.length}期）：
+${JSON.stringify(hitAnalysis.slice(0, 20), null, 2)}${hitAnalysis.length > 20 ? '\n...（还有更多数据）' : ''}
+
+统计信息：
+- 总记录数：${stats.totalRecords || 0}期
+- 命中2个及以上的次数：${stats.twoOrMoreCount || 0}次
+- 命中2个及以上的比例：${stats.totalRecords && stats.twoOrMoreCount ? ((stats.twoOrMoreCount / stats.totalRecords) * 100).toFixed(1) : '0'}%
+- 平均间隔：${stats.avgPeriods && stats.avgPeriods > 0 ? Math.round(stats.avgPeriods) + '期' : '暂无数据'}
+- 命中数分布：${JSON.stringify(stats.hitDistribution)}
+
+请基于以上数据分析：
+1. 未来出现命中2个及以上号码的概率是多少？
+2. 平均多少期会出现一次命中2个及以上？（必须是整数，不要小数）
+3. 给出一个概率预测（格式：XX%的概率，平均每X期出现一次）
+
+只返回概率预测结果，格式如："约XX%的概率，平均每X期出现一次命中2个及以上"（期数必须是整数）`
+
+					const res = await new Promise((resolve, reject) => {
+						uni.request({
+							url: this.aiConfig.apiEndpoint,
+							method: 'POST',
+							header: {
+								'Content-Type': 'application/json',
+								'Authorization': `Bearer ${this.aiConfig.apiKey}`
+							},
+							data: {
+								model: this.aiConfig.modelName,
+								messages: [
+									{
+										role: 'system',
+										content: '你是一个专业的彩票数据分析专家。根据历史预测和实际开奖数据的对比，分析并预测未来出现命中2个及以上号码的概率。只返回概率预测结果，不要其他解释。'
+									},
+									{
+										role: 'user',
+										content: prompt
+									}
+								],
+								temperature: 0.7,
+								max_tokens: 300
+							},
+							timeout: 60000,
+							success: (res) => {
+								resolve(res)
+							},
+							fail: (err) => {
+								reject(err)
+							}
+						})
+					}) as any
+					
+					if (res && res.statusCode === 200 && res.data) {
+						let prediction = ''
+						
+						// 处理不同API响应格式
+						if (res.data.choices && res.data.choices[0] && res.data.choices[0].message) {
+							// OpenAI格式
+							prediction = res.data.choices[0].message.content || ''
+						} else if (res.data.text) {
+							// 文本格式
+							prediction = res.data.text
+						} else if (typeof res.data === 'string') {
+							// 直接是字符串
+							prediction = res.data
+						}
+						
+						if (prediction) {
+							// 清理预测文本
+							prediction = prediction.trim()
+							// 如果包含换行，只取第一行
+							if (prediction.includes('\n')) {
+								prediction = prediction.split('\n')[0].trim()
+							}
+							this.aiProbabilityPrediction = prediction
+						} else {
+							this.aiProbabilityPrediction = '分析失败，请重试'
+						}
+					} else {
+						this.aiProbabilityPrediction = 'API响应错误'
+					}
+				} catch (err: any) {
+					console.error('AI分析失败:', err)
+					this.aiProbabilityPrediction = `分析失败：${err?.errMsg || err?.message || '未知错误'}`
+				} finally {
+					this.loadingAiPrediction = false
+				}
+			},
+			
+			// 计算概率分析：平均几场出现中2个及以上
+			calculateProbabilityAnalysis() {
+				// 只使用已开奖的记录进行分析
+				const openedRecords = this.predictionRecords.filter((r: any) => 
+					r && r.actualResult && Array.isArray(r.actualResult) && r.actualResult.length > 0
+				)
+				
+				if (openedRecords.length < 2) {
+					this.probabilityAnalysis = {
+						avgPeriodsForTwoHits: 0,
+						totalTwoHitsCount: 0,
+						maxConsecutiveHits: 0,
+						hitDistribution: {}
+					}
+					return
+				}
+				
+				// 按期号排序（确保按时间顺序）
+				const sortedRecords = openedRecords.slice().sort((a: any, b: any) => {
+					const dateA = `${a.date || ''} ${a.time || ''}`
+					const dateB = `${b.date || ''} ${b.time || ''}`
+					return dateA.localeCompare(dateB) // 正序排列（最早的在前）
+				})
+				
+				// 计算每期的命中数（按位置比较）
+				const hitCounts: number[] = []
+				const hitDistribution: Record<number, number> = {}
+				
+				sortedRecords.forEach((record: any) => {
+					let hitCount = 0
+					if (record.combinedPrediction && Array.isArray(record.combinedPrediction) && 
+						record.actualResult && Array.isArray(record.actualResult)) {
+						const minLength = Math.min(record.combinedPrediction.length, record.actualResult.length)
+						for (let i = 0; i < minLength; i++) {
+							const predictedNum = String(record.combinedPrediction[i]).trim()
+							const actualNum = String(record.actualResult[i]).trim()
+							if (predictedNum === actualNum) {
+								hitCount++
+							}
+						}
+					}
+					hitCounts.push(hitCount)
+					
+					// 统计命中数分布
+					if (hitDistribution[hitCount] !== undefined) {
+						hitDistribution[hitCount]++
+					} else {
+						hitDistribution[hitCount] = 1
+					}
+				})
+				
+				// 计算中2个及以上的总次数
+				const totalTwoHitsCount = hitCounts.filter(count => count >= 2).length
+				
+				// 计算最大连续命中数
+				let maxConsecutiveHits = 0
+				let currentMax = 0
+				hitCounts.forEach(count => {
+					if (count > currentMax) {
+						currentMax = count
+					}
+					if (count > maxConsecutiveHits) {
+						maxConsecutiveHits = count
+					}
+				})
+				
+				// 计算连续中2个及以上的间隔
+				const intervals: number[] = []
+				let lastHitIndex = -1
+				
+				for (let i = 0; i < hitCounts.length; i++) {
+					if (hitCounts[i] >= 2) {
+						if (lastHitIndex >= 0) {
+							intervals.push(i - lastHitIndex)
+						}
+						lastHitIndex = i
+					}
+				}
+				
+				// 计算平均间隔（整数）
+				let avgPeriodsForTwoHits = 0
+				if (intervals.length > 0) {
+					const sum = intervals.reduce((a, b) => a + b, 0)
+					avgPeriodsForTwoHits = Math.round(sum / intervals.length)
+				} else if (totalTwoHitsCount > 0) {
+					// 如果只有一次中2个及以上，平均间隔就是总期数除以次数
+					avgPeriodsForTwoHits = Math.round(hitCounts.length / totalTwoHitsCount)
+				}
+				
+				// 更新概率分析数据
+				this.probabilityAnalysis = {
+					avgPeriodsForTwoHits: avgPeriodsForTwoHits,
+					totalTwoHitsCount: totalTwoHitsCount,
+					maxConsecutiveHits: maxConsecutiveHits,
+					hitDistribution: hitDistribution
+				}
+				
+				console.log('概率分析结果:', this.probabilityAnalysis)
+			},
+
+			// 加载记录（使用分片加载）
+			async loadRecords() {
+				this.loading = true
+				try {
+					// 使用分片加载（异步，多线程优化）
+					try {
+						const stored = await this.loadChunkedData()
+						console.log('从分片存储加载记录，数据长度:', stored.length)
+						
+						if (stored && Array.isArray(stored) && stored.length > 0) {
+							// 先显示所有记录（用于调试）
+							console.log('所有记录:', stored)
+							
+							// 显示所有记录（包括未开奖的）
+							const filteredRecords = stored.filter((record: any) => {
+								if (!record) {
+									console.log('记录为空')
+									return false
+								}
+								// 只要有预测数据就显示
+								return record.combinedPrediction || record.aiPrediction
+							})
+							
+							console.log('过滤后的记录数:', filteredRecords.length)
+							console.log('过滤后的记录:', filteredRecords)
+							
+							// 按日期和时间倒序排列（最新的在前）
+							filteredRecords.sort((a: any, b: any) => {
+								const dateA = `${a.date || ''} ${a.time || ''}`
+								const dateB = `${b.date || ''} ${b.time || ''}`
+								return dateB.localeCompare(dateA)
+							})
+							
+							this.predictionRecords = filteredRecords
+							console.log('最终显示的记录数:', this.predictionRecords.length)
+							// 计算已开奖记录数
+							this.openedRecordsCount = filteredRecords.filter((r: any) => 
+								r && r.actualResult && Array.isArray(r.actualResult) && r.actualResult.length > 0
+							).length
+							// 计算概率分析
+							this.calculateProbabilityAnalysis()
+							this.loading = false
+							return
+						} else {
+							console.log('localStorage中没有数据或数据为空')
+							this.predictionRecords = []
+						}
+					} catch (e) {
+						console.log('localStorage加载失败，尝试文件系统:', e)
+					}
+
+					// 尝试从文件系统加载
+					try {
+						let fileContent = ''
+						
+						// 方法1: 尝试使用uni.getFileSystemManager
+						if (typeof uni.getFileSystemManager === 'function') {
+							try {
+								const fs = uni.getFileSystemManager()
+								const fileData = fs.readFileSync(this.filePath, 'utf8')
+								fileContent = typeof fileData === 'string' ? fileData : String(fileData)
+							} catch (e) {
+								console.log('文件系统读取失败，尝试其他方法')
+							}
+						}
+						
+						// 方法2: 尝试从localStorage读取文件内容
+						if (!fileContent) {
+							try {
+								const stored = localStorage.getItem('prediction_history_file')
+								if (stored) {
+									fileContent = stored
+								}
+							} catch (e) {
+								console.log('localStorage文件读取失败')
+							}
+						}
+						
+						// 方法3: 如果还是没有，从prediction_history数组生成
+						if (!fileContent) {
+							try {
+								const stored = await this.loadChunkedData()
+								if (stored && Array.isArray(stored)) {
+									fileContent = stored.map((r: any) => JSON.stringify(r)).join('\n') + '\n'
+									// 保存到prediction_history_file以便下次直接读取
+									try {
+										localStorage.setItem('prediction_history_file', fileContent)
+									} catch (e) {
+										// localStorage可能不可用
+									}
+								}
+							} catch (e) {
+								console.log('从prediction_history生成文件内容失败')
+							}
+						}
+						
+						// 解析文件内容
+						if (fileContent && fileContent.trim()) {
+							const lines = fileContent.split('\n').filter(line => line.trim())
+							const parsedRecords = lines.map(line => {
+								try {
+									return JSON.parse(line)
+								} catch (e) {
+									return null
+								}
+							}).filter((record: any) => record !== null) as any[]
+							
+							// 去重：基于日期+时间+期号的组合键
+							const uniqueRecords = [] as any[]
+							const seenKeys = new Set<string>()
+							parsedRecords.forEach((record: any) => {
+								if (record) {
+									const key = `${record.date || ''}_${record.time || ''}_${record.issue || ''}`
+									if (key && !seenKeys.has(key)) {
+										seenKeys.add(key)
+										uniqueRecords.push(record)
+									}
+								}
+							})
+							
+							// 显示所有记录（包括未开奖的）
+							const filteredRecords = uniqueRecords.filter((record: any) => {
+								if (!record) return false
+								// 只要有预测数据就显示
+								return record.combinedPrediction || record.aiPrediction
+							})
+							
+							// 按日期和时间倒序排列（最新的在前）
+							filteredRecords.sort((a: any, b: any) => {
+								const dateA = `${a.date || ''} ${a.time || ''}`
+								const dateB = `${b.date || ''} ${b.time || ''}`
+								return dateB.localeCompare(dateA)
+							})
+							
+							this.predictionRecords = filteredRecords as any[]
+							console.log('从文件加载：最终显示的记录数:', this.predictionRecords.length)
+							
+							// 计算已开奖记录数
+							this.openedRecordsCount = filteredRecords.filter((r: any) => 
+								r && r.actualResult && Array.isArray(r.actualResult) && r.actualResult.length > 0
+							).length
+							
+							// 计算概率分析
+							this.calculateProbabilityAnalysis()
+							
+							// 同步到localStorage作为备份（保持原始顺序，不反转）
+							if (this.predictionRecords.length > 0) {
+								// 保存时按时间正序（最早的在前）
+								const recordsToSave = this.predictionRecords.slice().reverse()
+								uni.setStorageSync('prediction_history', recordsToSave)
+							}
+						} else {
+							this.predictionRecords = []
+						}
+					} catch (err) {
+						console.error('文件系统加载失败:', err)
+						this.predictionRecords = []
+					}
+				} catch (err) {
+					console.error('加载记录失败:', err)
+					this.predictionRecords = []
+				} finally {
+					this.loading = false
+				}
+			},
+
+			// 保存记录到文件
+			async saveRecord(record: any) {
+				if (!record) return
+				
+				// 先保存到localStorage（兼容性更好），并去重
+				try {
+					let stored = await this.loadChunkedData()
+					if (!Array.isArray(stored)) {
+						stored = []
+					}
+					
+					// 检查是否已存在相同的记录
+					const recordKey = `${record.date || ''}_${record.time || ''}_${record.issue || ''}`
+					const existingIndex = stored.findIndex((r: any) => {
+						if (!r) return false
+						const rKey = `${r.date || ''}_${r.time || ''}_${r.issue || ''}`
+						return rKey === recordKey && rKey
+					})
+					
+					if (existingIndex >= 0) {
+						// 如果已存在，更新记录
+						stored[existingIndex] = record
+					} else {
+						// 如果不存在，添加新记录
+						stored.push(record)
+					}
+					
+					// 去重
+					const uniqueRecords = [] as any[]
+					const seenKeys = new Set<string>()
+					stored.forEach((r: any) => {
+						if (r) {
+							const key = `${r.date || ''}_${r.time || ''}_${r.issue || ''}`
+							if (key && !seenKeys.has(key)) {
+								seenKeys.add(key)
+								uniqueRecords.push(r)
+							}
+						}
+					})
+					
+					// 使用分片保存（异步，不阻塞）
+					await this.saveChunkedData(uniqueRecords)
+				} catch (e) {
+					console.error('保存到localStorage失败:', e)
+				}
+
+				// 再保存到文件
+				const recordLine = JSON.stringify(record) + '\n'
+				await this.saveToFile(recordLine, true)
+			},
+
+			// 刷新数据
+			refreshData() {
+				this.loadRecords()
+				// 重新计算概率分析
+				this.calculateProbabilityAnalysis()
+				uni.showToast({
+					title: '刷新成功',
+					icon: 'success'
+				})
+			},
+
+			// 删除单条记录
+			async deleteRecord(index) {
+				uni.showModal({
+					title: '确认删除',
+					content: '确定要删除这条预测记录吗？',
+					success: async (res) => {
+						if (res.confirm) {
+							this.predictionRecords.splice(index, 1)
+							await this.saveAllRecords()
+							uni.showToast({
+								title: '删除成功',
+								icon: 'success'
+							})
+						}
+					}
+				})
+			},
+
+			// 保存到文件的通用方法（跨平台）
+			async saveToFile(content: string, append: boolean = false) {
+				// 方法1: 尝试使用uni.getFileSystemManager
+				try {
+					if (typeof uni.getFileSystemManager === 'function') {
+						const fs = uni.getFileSystemManager()
+						const filePath = 'prediction_history.txt'
+						
+						if (append) {
+							try {
+								fs.appendFileSync(filePath, content, 'utf8')
+								return true
+							} catch (e) {
+								fs.writeFileSync(filePath, content, 'utf8')
+								return true
+							}
+						} else {
+							fs.writeFileSync(filePath, content, 'utf8')
+							return true
+						}
+					}
+				} catch (e) {
+					console.log('方法1失败，尝试其他方法')
+				}
+
+				// 方法2: 使用localStorage存储文件内容（跨平台兼容方案）
+				try {
+					if (append) {
+						const existing = localStorage.getItem('prediction_history_file') || ''
+						localStorage.setItem('prediction_history_file', existing + content)
+					} else {
+						localStorage.setItem('prediction_history_file', content)
+					}
+					console.log('文件内容已保存到localStorage（prediction_history_file）')
+					return true
+				} catch (e) {
+					console.log('方法2失败，尝试方法3')
+				}
+
+				// 方法3: 从prediction_history数组生成文件内容
+				try {
+					const stored = await this.loadChunkedData()
+					if (Array.isArray(stored)) {
+						const fileContent = stored.map((r: any) => JSON.stringify(r)).join('\n') + '\n'
+						try {
+							localStorage.setItem('prediction_history_file', fileContent)
+						} catch (e) {
+							// localStorage可能不可用
+						}
+						console.log('从分片存储生成文件内容并保存')
+						return true
+					}
+				} catch (e) {
+					console.log('方法3失败')
+				}
+
+				return false
+			},
+
+			// 保存所有记录（使用分片存储）
+			async saveAllRecords() {
+				const recordsToSave = this.predictionRecords.slice().reverse() // 保存时按时间顺序
+				
+				// 使用分片保存（异步，不阻塞）
+				try {
+					await this.saveChunkedData(recordsToSave)
+					console.log('所有记录已保存（分片存储）')
+				} catch (e) {
+					console.error('分片保存失败:', e)
+				}
+				
+				// 再保存到文件
+				const content = recordsToSave
+					.map(record => JSON.stringify(record))
+					.join('\n') + '\n'
+				
+				await this.saveToFile(content, false)
+			},
+
+			// 下载文件（Excel格式）
+			async downloadFile() {
+				try {
+					// 获取记录数据（只包含有开奖信息的）
+					let records: any[] = []
+					
+					// 优先使用当前显示的记录（已经过滤过）
+					if (this.predictionRecords && this.predictionRecords.length > 0) {
+						records = this.predictionRecords.slice().reverse() // 按时间顺序
+					} else {
+						// 如果没有，从localStorage读取并过滤
+						const stored = await this.loadChunkedData()
+						if (Array.isArray(stored)) {
+							records = stored.filter((r: any) => 
+								r && r.actualResult && Array.isArray(r.actualResult) && r.actualResult.length > 0
+							)
+						}
+					}
+					
+					if (records.length === 0) {
+						uni.showToast({
+							title: '没有可下载的内容',
+							icon: 'none'
+						})
+						return
+					}
+					
+					// 生成CSV格式（Excel可以打开）
+					const csvRows: string[] = []
+					
+					// CSV表头（带BOM以支持中文）
+					const header = ['日期', '时间', '期号', 'AI预测数量', 'AI预测', '综合预测数量', '综合预测', '实际开奖', '命中个数']
+					csvRows.push('\uFEFF' + header.join(',')) // 添加BOM以支持Excel中文显示
+					
+					// 数据行
+					records.forEach((record: any) => {
+						const row: string[] = []
+						
+						// 日期
+						row.push(`"${record.date || ''}"`)
+						// 时间
+						row.push(`"${record.time || ''}"`)
+						// 期号
+						row.push(`"${record.issue || ''}"`)
+						// AI预测数量
+						const aiCount = record.aiPrediction && Array.isArray(record.aiPrediction) ? record.aiPrediction.length : 0
+						row.push(String(aiCount))
+						// AI预测
+						const aiPred = record.aiPrediction && Array.isArray(record.aiPrediction) 
+							? record.aiPrediction.join(',') 
+							: ''
+						row.push(`"${aiPred}"`)
+						// 综合预测数量
+						const combCount = record.combinedPrediction && Array.isArray(record.combinedPrediction) ? record.combinedPrediction.length : 0
+						row.push(String(combCount))
+						// 综合预测
+						const combPred = record.combinedPrediction && Array.isArray(record.combinedPrediction) 
+							? record.combinedPrediction.join(',') 
+							: ''
+						row.push(`"${combPred}"`)
+						// 实际开奖
+						const actual = record.actualResult && Array.isArray(record.actualResult) 
+							? record.actualResult.join(',') 
+							: ''
+						row.push(`"${actual}"`)
+						
+						// 命中个数（按位置比较：相同位置的号码相同才算命中）
+						let hitCount = 0
+						if (actual && record.combinedPrediction && Array.isArray(record.combinedPrediction) && record.combinedPrediction.length > 0 && record.actualResult && Array.isArray(record.actualResult)) {
+							const minLength = Math.min(record.combinedPrediction.length, record.actualResult.length)
+							for (let i = 0; i < minLength; i++) {
+								const predictedNum = String(record.combinedPrediction[i]).trim()
+								const actualNum = String(record.actualResult[i]).trim()
+								if (predictedNum === actualNum) {
+									hitCount++
+								}
+							}
+						}
+						row.push(String(hitCount))
+						
+						csvRows.push(row.join(','))
+					})
+					
+					const csvContent = csvRows.join('\n')
+					
+					// 创建下载
+					// #ifdef H5
+					const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+					const url = URL.createObjectURL(blob)
+					const link = document.createElement('a')
+					link.href = url
+					link.download = `预测历史记录_${new Date().getTime()}.csv`
+					document.body.appendChild(link)
+					link.click()
+					document.body.removeChild(link)
+					URL.revokeObjectURL(url)
+					uni.showToast({
+						title: 'Excel文件下载成功',
+						icon: 'success'
+					})
+					// #endif
+					
+					// #ifndef H5
+					// 非H5环境，尝试使用uni.downloadFile或其他方式
+					uni.showToast({
+						title: '请使用H5环境下载文件',
+						icon: 'none'
+					})
+					// #endif
+				} catch (err) {
+					console.error('下载文件失败:', err)
+					uni.showToast({
+						title: '下载失败',
+						icon: 'error'
+					})
+				}
+			},
+
+			// 启动自动刷新
+			startAutoRefresh() {
+				// 先清除已有的定时器
+				this.stopAutoRefresh()
+				// 每10秒刷新一次
+				this.refreshTimer = setInterval(() => {
+					this.loadRecords()
+				}, 10000) // 10000毫秒 = 10秒
+			},
+
+			// 停止自动刷新
+			stopAutoRefresh() {
+				if (this.refreshTimer) {
+					clearInterval(this.refreshTimer)
+					this.refreshTimer = null
+				}
+			},
+
+			// 清空所有记录
+			async clearAll() {
+				uni.showModal({
+					title: '确认清空',
+					content: '确定要清空所有预测记录吗？此操作不可恢复！',
+					success: async (res) => {
+						if (res.confirm) {
+							this.predictionRecords = []
+							
+							// 清空localStorage
+							try {
+								uni.removeStorageSync('prediction_history')
+							} catch (e) {
+								console.error('清空localStorage失败:', e)
+							}
+							
+							// 清空文件
+							try {
+								await this.saveToFile('', false)
+							} catch (err) {
+								console.error('清空文件失败:', err)
+							}
+							
+							uni.showToast({
+								title: '清空成功',
+								icon: 'success'
+							})
+						}
+					}
+				})
+			}
+		}
+	}
+</script>
+
+<style>
+	.container {
+		min-height: 100vh;
+		background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+		padding: 20px;
+		padding-bottom: 40px;
+	}
+
+	.header {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-bottom: 20px;
+		padding: 15px;
+		background: rgba(255, 255, 255, 0.95);
+		border-radius: 12px;
+	}
+
+	.header-title {
+		font-size: 20px;
+		font-weight: bold;
+		color: #333333;
+	}
+
+	.header-actions {
+		display: flex;
+		flex-direction: row;
+		gap: 15px;
+	}
+
+	.action-btn {
+		font-size: 14px;
+		color: #667eea;
+		padding: 6px 12px;
+		background: #f0f0f0;
+		border-radius: 6px;
+	}
+
+	.stats-card {
+		background: #ffffff;
+		border-radius: 12px;
+		padding: 15px;
+		margin-bottom: 20px;
+	}
+
+	.stats-row {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.stats-label {
+		font-size: 14px;
+		color: #666666;
+	}
+
+	.stats-value {
+		font-size: 16px;
+		font-weight: bold;
+		color: #667eea;
+		margin-left: 10px;
+	}
+	
+	.stats-value.highlight {
+		color: #f5576c;
+		font-size: 18px;
+	}
+	
+	.btn-analyze {
+		background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+		padding: 10px 20px;
+		border-radius: 8px;
+		margin-top: 10px;
+		cursor: pointer;
+	}
+	
+	.btn-text {
+		color: #ffffff;
+		font-size: 14px;
+		font-weight: 500;
+	}
+	
+	.hit-number {
+		border: 3px solid #43e97b !important;
+		box-shadow: 0 0 10px rgba(67, 233, 123, 0.5) !important;
+	}
+	
+	.status-waiting {
+		color: #ffa726;
+		font-weight: 500;
+	}
+
+	.records-scroll {
+		max-height: calc(100vh - 200px);
+	}
+
+	.record-card {
+		background: #ffffff;
+		border-radius: 12px;
+		padding: 15px;
+		margin-bottom: 15px;
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+	}
+
+	.record-header {
+		display: flex;
+		flex-direction: row;
+		justify-content: space-between;
+		align-items: center;
+		margin-bottom: 12px;
+		padding-bottom: 10px;
+		border-bottom: 1px solid #eeeeee;
+	}
+
+	.record-date {
+		font-size: 16px;
+		font-weight: bold;
+		color: #333333;
+	}
+
+	.record-time {
+		font-size: 12px;
+		color: #999999;
+	}
+
+	.record-content {
+		margin-bottom: 10px;
+	}
+
+	.prediction-item {
+		margin-bottom: 12px;
+	}
+
+	.prediction-label {
+		font-size: 13px;
+		color: #666666;
+		margin-bottom: 8px;
+		display: block;
+	}
+
+	.prediction-numbers {
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.prediction-number {
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 16px;
+		font-weight: bold;
+		color: #ffffff;
+	}
+
+	.ai-number {
+		background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+	}
+
+	.combined-number {
+		background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
+	}
+
+	.actual-number {
+		background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+	}
+
+	.hit-count-box {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		margin-left: 12px;
+		padding: 4px 12px;
+		background: rgba(255, 68, 68, 0.15);
+		border-radius: 12px;
+		border: 1px solid rgba(255, 68, 68, 0.3);
+	}
+
+	.hit-count-label {
+		font-size: 12px;
+		color: #ff4444;
+		margin-right: 4px;
+		font-weight: 500;
+	}
+
+	.hit-count-value {
+		font-size: 14px;
+		color: #ff4444;
+		font-weight: bold;
+	}
+
+	.record-info {
+		margin-top: 10px;
+		padding-top: 10px;
+		border-top: 1px solid #f0f0f0;
+	}
+
+	.info-text {
+		font-size: 12px;
+		color: #999999;
+	}
+
+	.record-footer {
+		display: flex;
+		flex-direction: row;
+		justify-content: flex-end;
+		padding-top: 10px;
+		border-top: 1px solid #f0f0f0;
+	}
+
+	.delete-btn {
+		font-size: 12px;
+		color: #ff4444;
+		padding: 4px 12px;
+		background: #fff5f5;
+		border-radius: 4px;
+	}
+
+	.empty-state {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		padding: 60px 20px;
+	}
+
+	.empty-text {
+		font-size: 16px;
+		color: rgba(255, 255, 255, 0.9);
+		margin-bottom: 10px;
+	}
+
+	.empty-hint {
+		font-size: 12px;
+		color: rgba(255, 255, 255, 0.7);
+	}
+
+	.loading {
+		text-align: center;
+		padding: 20px;
+		color: #ffffff;
+		font-size: 14px;
+	}
+</style>
+
